@@ -15,11 +15,38 @@
     /* 尽早标记 JS 可用（入场动画依赖），并提前恢复语言偏好（默认英文） */
     document.documentElement.classList.add("js");
     try { if (localStorage.getItem("lang") === "zh") document.documentElement.setAttribute("data-early-lang", "zh"); } catch (e) { /* 隐私模式忽略 */ }
+    /* 开屏签名：本会话首次访问才标记（网址带 ?intro=1 可强制重播）；省流量 / 2G / 系统要求减少动态效果时不播。
+       要播就立刻在这里预加载视频，不播则一个字节都不下载 */
+    (function () {
+      try {
+        var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        var slow = conn && (conn.saveData || conn.effectiveType === "slow-2g" || conn.effectiveType === "2g");
+        var replay = /(?:^|[?&])intro=1(?:&|$)/.test(location.search);
+        if ((replay || !sessionStorage.getItem("introSeen")) && !slow && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          document.documentElement.classList.add("intro-pending");
+          var video = document.createElement("video");
+          video.muted = true;
+          video.playsInline = true;
+          video.disablePictureInPicture = true;
+          video.preload = "auto";
+          video.src = "lynn-signature.mp4";
+          document.__introVideo = video;
+        }
+      } catch (e) { /* 隐私模式：不播开屏 */ }
+    })();
+    /* 兜底：main.js 若没能执行，最迟 7 秒也要把内容放出来 */
+    setTimeout(function () {
+      var el = document.documentElement;
+      el.classList.add("loaded");
+      el.classList.remove("intro-pending");
+    }, 7000);
   </script>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- 开屏签名：仅当 <html> 带 intro-pending 时出现；视频由 main.js 放进来，播完淡出 -->
+  <div class="intro" id="intro" aria-hidden="true"></div>
   <div class="grain" aria-hidden="true"></div>
   <div class="progress" aria-hidden="true"><div class="progress-bar" id="progress-bar"></div></div>
   <a class="skip-link" href="#main" data-zh="跳到内容" data-en="Skip to content">Skip to content</a>

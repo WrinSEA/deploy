@@ -1,5 +1,5 @@
 /* Lynn · Portfolio 交互脚本
-   双语切换 / 滚动渐入 / 导航状态 / 滚动进度 / 视差
+   开屏签名 / 双语切换 / 滚动渐入 / 导航状态 / 滚动进度 / 视差
    Hero 遮罩入场 / 3D 倾斜 / 聚光卡片 / 磁吸按钮 */
 
 (function () {
@@ -88,14 +88,133 @@
   }
 
   /* ---------- 首屏入场 ---------- */
+  var entered = false;
   function enter() {
+    if (entered) return;
+    entered = true;
     docEl.classList.add("loaded");
     showTitle();
   }
-  if (reduceMotion) {
-    enter();
+  /* 页面刚就绪时先渲染隐藏态，再触发过渡 */
+  function enterSoon() {
+    if (reduceMotion) {
+      enter();
+    } else {
+      requestAnimationFrame(function () { requestAnimationFrame(enter); });
+    }
+  }
+
+  /* ---------- 开屏签名 ---------- */
+  /* 源视频时间轴（秒）：书写到约 3.5，涟漪 3.7-4.4（同时签名滑回画面正中），之后静止。
+     加速播放，在涟漪绽开处把画面交给首页；任何一步不顺利都直接跳过，不挡内容。 */
+  var INTRO_RATE = 1.7;        // 播放倍速
+  var INTRO_EXIT_AT = 3.9;     // 视频播到此刻（涟漪绽开）开始淡出
+  var INTRO_WAIT_MS = 1600;    // 最多等视频这么久，超时跳过
+  var INTRO_STALL_MS = 900;    // 播放中卡住这么久就跳过
+  var INTRO_HANDOFF_MS = 110;  // 淡出开始后多久让首页入场
+  var introEl = $("#intro");
+  /* 视频由 <head> 里的内联脚本在确定要播开屏时创建并开始预加载，这里把它放进开屏层 */
+  var introVideo = document.__introVideo || null;
+  if (introVideo && introEl && !introVideo.parentNode) introEl.appendChild(introVideo);
+  var introState = "idle";
+  var introCleanup = null;
+
+  function finishIntro(fast) {
+    if (introState === "done") return;
+    introState = "done";
+    if (introCleanup) { introCleanup(); introCleanup = null; }
+
+    if (introEl && docEl.classList.contains("intro-pending")) {
+      try { sessionStorage.setItem("introSeen", "1"); } catch (e) { /* 隐私模式下忽略 */ }
+      introEl.classList.add("is-out");
+      if (fast) introEl.classList.add("is-fast");
+      window.setTimeout(function () {
+        introEl.classList.add("is-gone");
+        docEl.classList.remove("intro-pending");
+        if (introVideo) {
+          try { introVideo.pause(); introVideo.removeAttribute("src"); introVideo.load(); } catch (e) { /* ignore */ }
+        }
+      }, fast ? 450 : 900);
+    }
+    if (fast) {
+      enterSoon();
+    } else {
+      window.setTimeout(enter, INTRO_HANDOFF_MS);
+    }
+  }
+
+  function startIntro() {
+    var v = introVideo;
+    var waitTimer = 0, stallTimer = 0, raf = 0, lastT = -1, lastAdvance = 0;
+    var skipEvents = ["pointerdown", "wheel", "touchmove", "keydown"];
+
+    function skip() { finishIntro(true); }
+    function onFail(e) {
+      /* 标签页在后台时，纯画面视频会被浏览器"省电暂停"，这不算失败，交给等待计时器处理 */
+      if (e && e.name === "AbortError" && !v.error) return;
+      finishIntro(true);
+    }
+
+    /* 逐帧盯进度：到涟漪处就把画面交给首页 */
+    function watch() {
+      raf = 0;
+      var t = v.currentTime;
+      if (t > lastT) { lastT = t; lastAdvance = performance.now(); }
+      if (t >= INTRO_EXIT_AT) return finishIntro(false);
+      raf = requestAnimationFrame(watch);
+    }
+    /* 定时器兜底：标签页切到后台后动画帧会停、视频会被浏览器暂停，靠它保证开屏不卡住 */
+    function checkStall() {
+      if (performance.now() - lastAdvance > INTRO_STALL_MS) finishIntro(true);
+    }
+    function onPlaying() {
+      if (introState !== "pending") return;
+      introState = "playing";
+      clearTimeout(waitTimer);
+      lastAdvance = performance.now();
+      raf = requestAnimationFrame(watch);
+      stallTimer = setInterval(checkStall, 300);
+    }
+    function startPlay() {
+      raf = 0;
+      if (introState !== "pending") return;
+      v.muted = true;
+      v.playbackRate = INTRO_RATE;
+      var playing = v.play();
+      if (playing && playing.catch) playing.catch(onFail);
+    }
+
+    introCleanup = function () {
+      clearTimeout(waitTimer);
+      clearInterval(stallTimer);
+      if (raf) cancelAnimationFrame(raf);
+      v.removeEventListener("playing", onPlaying);
+      v.removeEventListener("error", onFail);
+      skipEvents.forEach(function (type) { window.removeEventListener(type, skip, true); });
+    };
+
+    introState = "pending";
+    v.addEventListener("playing", onPlaying);
+    v.addEventListener("error", onFail);
+    skipEvents.forEach(function (type) { window.addEventListener(type, skip, { passive: true, capture: true }); });
+    waitTimer = setTimeout(function () { finishIntro(true); }, INTRO_WAIT_MS);
+
+    /* 等页面完成首帧排版再播：此时视频才真正"可见"，不会被浏览器当作后台媒体暂停 */
+    lastAdvance = performance.now();
+    raf = requestAnimationFrame(function () { raf = requestAnimationFrame(startPlay); });
+  }
+
+  /* 离开页面时直接收尾，这样从别的页面返回（前进后退缓存）看到的是首页 */
+  window.addEventListener("pagehide", function () { finishIntro(true); });
+
+  if (introVideo && !reduceMotion && docEl.classList.contains("intro-pending")) {
+    try {
+      startIntro();
+    } catch (e) {
+      finishIntro(true);
+    }
   } else {
-    requestAnimationFrame(function () { requestAnimationFrame(enter); });
+    finishIntro(true);
   }
 
   /* ---------- 滚动渐入（IntersectionObserver）+ 组内级联 ---------- */

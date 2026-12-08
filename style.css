@@ -2,7 +2,7 @@
    Lynn · Portfolio
    暗色现代技术风 / dark modern tech
    设计约定：交互元素用全圆角(pill)，容器统一 14px 圆角
-   动效体系：入场级联 / 滚动视差 / 聚光卡片 / 磁吸按钮 / 3D 倾斜
+   动效体系：开屏签名 / 入场级联 / 滚动视差 / 聚光卡片 / 磁吸按钮 / 3D 倾斜
    ============================================================ */
 
 :root {
@@ -25,7 +25,7 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
-html { scroll-behavior: smooth; scrollbar-color: #2a2e34 transparent; }
+html { scroll-behavior: smooth; }
 
 body {
   background: var(--bg);
@@ -37,10 +37,16 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 颜色走变量：开屏期间只需在 <html> 上改变量，滚动条就能融入画面（见"开屏签名"） */
 ::-webkit-scrollbar { width: 10px; }
-::-webkit-scrollbar-track { background: var(--bg); }
-::-webkit-scrollbar-thumb { background: #26292e; border-radius: 999px; border: 2px solid var(--bg); }
-::-webkit-scrollbar-thumb:hover { background: #3a3f46; }
+::-webkit-scrollbar-track { background: var(--sb-track, var(--bg)); }
+::-webkit-scrollbar-thumb { background: var(--sb-thumb, #26292e); border-radius: 999px; border: 2px solid var(--sb-border, var(--bg)); }
+::-webkit-scrollbar-thumb:hover { background: var(--sb-thumb-hover, #3a3f46); }
+/* Firefox 不支持上面的自定义滚动条，走标准属性。
+   两者同时设置时 Chromium 会忽略自定义样式，所以只用 @supports 限定给 Firefox */
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: #2a2e34 transparent; }
+}
 
 ::selection { background: var(--accent); color: var(--accent-ink); }
 
@@ -834,9 +840,71 @@ img { display: block; max-width: 100%; }
   .tech-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
+/* ============ 开屏签名 ============ */
+/* 开屏期间让滚动条融入画面：轨道与视频暗角同色、滑块透明。
+   只改颜色不改宽度，开屏结束时页面不会横向跳动，滚动也照常可用。
+   注意：Chromium 里带限定条件的滚动条伪元素选择器匹配不到页面滚动条，所以这里只改变量 */
+html.intro-pending {
+  --sb-track: linear-gradient(180deg, #080808, #0b0b0d 50%, #080808);
+  --sb-thumb: transparent;
+  --sb-thumb-hover: transparent;
+  --sb-border: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  html.intro-pending { scrollbar-color: transparent #080808; }
+}
+/* 默认不出现；<html> 带 intro-pending（本会话首次访问）时铺满全屏，由 main.js 播完淡出。
+   底色按视频自身的暗角调配，视频首帧到达前后看不出切换 */
+.intro {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: none;
+  overflow: hidden;
+  /* 近方形 / 竖屏时视频上下会露出底色：渐变按视频暗角的形状调配，与视频边缘衔接 */
+  background: radial-gradient(ellipse 85vw 47.8vw at 73.8vw 50%, #101012 0%, #0a0a0c 100%, #080808 170%);
+}
+.js.intro-pending .intro { display: block; }
+/* 视频在书写时镜头跟着笔尖移动，签名写完落在画面偏左（横向约 7%–65% 处），
+   所以取景窗口整体左移 6.6%，保证任何屏幕比例下签名都不被裁切 */
+.intro video {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: min(100%, 95.6vw);   /* 近方形 / 竖屏：按宽度收窄，签名约占屏宽 80% */
+  width: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  transform: translate(-6.6%, -50%);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 6%, #000 94%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 6%, #000 94%, transparent);
+}
+/* 横屏：按高度铺满 */
+@media (min-aspect-ratio: 500/523) {
+  .intro video {
+    height: 100%;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+/* 超宽屏：改为按宽度铺满，上下居中裁切 */
+@media (min-aspect-ratio: 16 / 9) {
+  .intro video { left: 50%; width: 100%; height: auto; transform: translate(-50%, -50%); }
+}
+/* 轻微推近 + 淡出，把画面交给首页 */
+.intro.is-out { pointer-events: none; animation: intro-out .75s cubic-bezier(.45, 0, .25, 1) both; }
+.intro.is-out.is-fast { animation-duration: .35s; }
+.intro.is-gone { display: none !important; }
+@keyframes intro-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.08); }
+}
+@media print { .intro { display: none; } }
+
 /* ============ 动效降级 ============ */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .intro { display: none !important; }
   .reveal { opacity: 1; transform: none; transition: none; }
   .js [data-animate] { opacity: 1; transform: none; transition: none; }
   .js .hero-title .line-inner { transform: none; transition: none; }
